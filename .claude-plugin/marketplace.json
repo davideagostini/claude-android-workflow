@@ -8,7 +8,7 @@
     {
       "name": "android-workflow",
       "source": "./",
-      "description": "One worktree per task, /ticket from plan to PR, build check on Stop, default-branch guard. For Android projects."
+      "description": "One worktree per task, /ticket from plan to PR, build check on Stop, default-branch guard, missing-skills warning. For Android projects."
     }
   ]
 }

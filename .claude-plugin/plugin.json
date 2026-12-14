@@ -1,8 +1,8 @@
 {
   "$schema": "https://anthropic.com/claude-code/plugin.schema.json",
   "name": "android-workflow",
-  "version": "0.6.0",
-  "description": "One worktree per task, /ticket from plan to PR, build check on Stop, default-branch guard. For Android projects.",
+  "version": "0.7.0",
+  "description": "One worktree per task, /ticket from plan to PR, build check on Stop, default-branch guard, missing-skills warning. For Android projects.",
   "author": {
     "name": "Davide Agostini"
   },

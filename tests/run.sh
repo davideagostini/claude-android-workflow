@@ -7,6 +7,10 @@ set -u
 hooks="$(cd "$(dirname "$0")/../hooks" && pwd)"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
+# A global git config of its own: the machine's (a global core.hooksPath, for one)
+# must not change the results.
+export GIT_CONFIG_GLOBAL="$tmp/global.gitconfig"
+: > "$GIT_CONFIG_GLOBAL"
 pass=0
 fail=0
 
@@ -87,6 +91,23 @@ check "push --no-verify on feature" 2 "$(guard "$tmp/onfeature" "git $P --no-ver
 check "commit -an on feature" 2 "$(guard "$tmp/onfeature" "git $C -an -m x")"
 check "commit -am on feature" 0 "$(guard "$tmp/onfeature" "git $C -am x")"
 check "commit --amend on feature" 0 "$(guard "$tmp/onfeature" "git $C --amend -m x")"
+
+# --- guard: deleting other branches from the default branch -------------------------
+check "on main: push --delete feature" 0 "$(guard "$tmp/onmain" "git $P origin --delete feature")"
+check "on main: push -d before the remote, two branches" 0 "$(guard "$tmp/onmain" "git $P -d origin feature other")"
+check "on main: push :feature" 0 "$(guard "$tmp/onmain" "git $P origin :feature")"
+check "on main: push :refs/heads/feature" 0 "$(guard "$tmp/onmain" "git $P origin :refs/heads/feature")"
+check "on main: push --delete main" 2 "$(guard "$tmp/onmain" "git $P origin --delete main")"
+check "on main: push :main" 2 "$(guard "$tmp/onmain" "git $P origin :main")"
+check "on main: push --delete feature master" 2 "$(guard "$tmp/onmain" "git $P origin --delete feature master")"
+check "on main: push feature, not a delete" 2 "$(guard "$tmp/onmain" "git $P origin feature")"
+check "on main: :feature plus a normal refspec" 2 "$(guard "$tmp/onmain" "git $P origin :feature feature")"
+check "on main: push --delete with no branch" 2 "$(guard "$tmp/onmain" "git $P origin --delete")"
+check "on main: delete, then another push" 2 "$(guard "$tmp/onmain" "git $P origin --delete feature && git $P origin feature")"
+check "on main: delete, then a commit" 2 "$(guard "$tmp/onmain" "git $P origin --delete feature; git $C -m x")"
+check "on main: delete --no-verify" 2 "$(guard "$tmp/onmain" "git $P --no-verify origin --delete feature")"
+check "on feature: push --delete main" 2 "$(guard "$tmp/onfeature" "git $P origin --delete main")"
+check "on feature: push --delete other" 0 "$(guard "$tmp/onfeature" "git $P origin --delete other")"
 
 # --- guard: the repository the command acts on ------------------------------------
 check "-C repo-on-main from feature" 2 "$(guard "$tmp/onfeature" "git -C $tmp/onmain $C -m x")"
@@ -212,6 +233,37 @@ check "stats: --all" "all branches: 5 build checks, 1 failed, median 20 s, longe
 check "stats: unknown branch" "branch nope: no build checks" "$(stats "$sp" --branch nope)"
 check "stats: sorts numbers, not text" "branch big: 2 build checks, 0 failed, median 54.5 s, longest 100 s" "$(printf 'd\tbig\t:t\t9\tok\nd\tbig\t:t\t100\tok\n' >> "$slog"; stats "$sp" --branch big)"
 
+# --- skills check -------------------------------------------------------------------
+skills() {
+  jq -n --arg d "$1" '{cwd: $d, hook_event_name: "SessionStart"}' \
+    | CLAUDE_CONFIG_DIR="$tmp/cfg" bash "$hooks/check-skills.sh" 2>/dev/null
+}
+sk="$tmp/skills"
+repo "$sk" feature
+check "skills: no project data → silent" "" "$(skills "$sk")"
+mkdir -p "$sk/.claude"
+echo '{"compileTask": ":app:compileDebugKotlin"}' > "$sk/.claude/android-workflow.json"
+check "skills: no skills key → silent" "" "$(skills "$sk")"
+echo '{"skills": ["navigation-3", "edge-to-edge"]}' > "$sk/.claude/android-workflow.json"
+mkdir -p "$tmp/cfg/skills/navigation-3" && touch "$tmp/cfg/skills/navigation-3/SKILL.md"
+out=$(skills "$sk")
+check "skills: one missing → named to the user" yes "$(printf '%s' "$out" | jq -r .systemMessage | grep -q 'not installed: edge-to-edge\.' && echo yes)"
+check "  ...with its install command" yes "$(printf '%s' "$out" | jq -r .systemMessage | grep -qx 'android skills add edge-to-edge' && echo yes)"
+check "  ...the installed one not named" no "$(printf '%s' "$out" | grep -q 'navigation-3' && echo yes || echo no)"
+check "  ...context for Claude" SessionStart "$(printf '%s' "$out" | jq -r .hookSpecificOutput.hookEventName)"
+mkdir -p "$sk/.claude/skills/edge-to-edge" && touch "$sk/.claude/skills/edge-to-edge/SKILL.md"
+check "skills: a project skill counts → silent" "" "$(skills "$sk")"
+g -C "$sk" worktree add -q -b skwt "$tmp/sk-wt"
+check "skills: worktree reads the main checkout's data and skills → silent" "" "$(skills "$tmp/sk-wt")"
+rm -r "$sk/.claude/skills/edge-to-edge"
+check "skills: worktree, missing → named" yes "$(skills "$tmp/sk-wt" | jq -r .systemMessage | grep -q 'edge-to-edge' && echo yes)"
+echo '{"skills": ["../escape", "two words", ""]}' > "$sk/.claude/android-workflow.json"
+check "skills: IDs that are not folder names → ignored" "" "$(skills "$sk")"
+echo '{"skills": "navigation-3"}' > "$sk/.claude/android-workflow.json"
+check "skills: not a list → silent" "" "$(skills "$sk")"
+mkdir -p "$tmp/not-a-repo"
+check "skills: outside a repository → silent" "" "$(skills "$tmp/not-a-repo")"
+
 # --- git hooks and their installer -------------------------------------------------
 install() { bash "$hooks/install-git-hooks.sh" "$@" 2>&1; }
 version=$(jq -r .version "$hooks/../.claude-plugin/plugin.json")
@@ -279,6 +331,20 @@ g -C "$hp" config core.hooksPath .husky
 install "$hp" >/dev/null
 check "installer: core.hooksPath set, exit 3" 3 $?
 check "  ...nothing written" no "$([ -e "$hp/.git/hooks/pre-commit" ] && echo yes || echo no)"
+
+# A global core.hooksPath (another tool's, that calls the repository's hooks) doesn't block.
+gp="$tmp/globalhp"
+repo "$gp" feature
+git config --global core.hooksPath "$tmp/other-hooks"
+check "installer --check: global hooksPath → missing, with a note" yes "$(install "$gp" --check | grep -q "^missing (core.hooksPath $tmp/other-hooks is set outside this repository" && echo yes)"
+install "$gp" >/dev/null
+check "installer: global hooksPath, installs" 0 $?
+check "  ...hooks written" yes "$([ -e "$gp/.git/hooks/pre-commit" ] && echo yes || echo no)"
+check "installer --check: then current, with the note" yes "$(install "$gp" --check | grep -q "^current $version (core.hooksPath" && echo yes)"
+g -C "$gp" config core.hooksPath .husky
+install "$gp" >/dev/null
+check "installer: repository hooksPath still blocks with a global one" 3 $?
+git config --global --unset core.hooksPath
 
 # --- device lock --------------------------------------------------------------------
 lock() { AW_LOCK_DIR="$tmp/locks" AW_ADB="$tmp/fake-adb" AW_LOCK_HOLDER="$1" bash "$hooks/device-lock.sh" "${@:2}" 2>/dev/null; }

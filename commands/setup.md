@@ -46,14 +46,15 @@ correct them. Settle `gradleArgs` first: every Gradle command below uses it.
 | `checkTasks` | Optional list, run by `/android-workflow:ticket` at Verify (never by the Stop hook). Look in the build files for ktlint (`ktlintCheck`), detekt (`detekt`), spotless (`spotlessCheck`) and propose the tasks found. Android lint (`:app:lint<Variant>`) only if the user wants it: say that it is slow. |
 | `runTarget` | `app@<variant>` for `android run`; omit if there is no app module |
 | `defaultBranch` | Only if `origin/HEAD` is missing and the user doesn't want to set it (step 4). Omit otherwise. |
-| `jira` | `{ "projectKey": "...", "baseUrl": "https://....atlassian.net" }` — only if the project uses Jira. Look for keys in recent commit subjects and branch names, then ask. |
+| `skills` | Optional list of Android skill IDs the project relies on (the names `android skills add` takes). A session that starts without one of them warns the user (SessionStart hook). Read the dependencies in the version catalog and build files, compare them with what `android skills list --long` offers, and propose a short list; the user chooses. Omit if the user wants none. |
 | `verifyBuildHook` | `false` only if the project already has its own committed build hook (step 1); omit otherwise |
 
 Verify `compileTask` exists: `./gradlew <compileTask> <gradleArgs> --dry-run`. Here and
 below, `<gradleArgs>` means each item of the list as one quoted argument, or nothing.
 
 An existing file with `testTask` (a single string, the old format): propose replacing it
-with `testTasks`.
+with `testTasks`. An existing file with a `jira` key: the plugin no longer uses Jira (the
+ticket is the GitHub issue); propose removing the key.
 
 ## 3. Files a worktree needs → `.worktreeinclude`
 
@@ -108,7 +109,11 @@ The guard hook reads the text of Claude's commands, so `!` commands, aliases or
   - `outdated <version>` → propose updating them.
   - `current <version>` → nothing to do.
   - `blocked ...` → say why (another hook already there, or `core.hooksPath` set by
-    husky or lefthook) and install nothing. Never overwrite a hook.
+    husky or lefthook in this repository) and install nothing. Never overwrite a hook.
+  - Any state followed by a note `(core.hooksPath ... is set outside this repository ...)`:
+    a global or system `core.hooksPath` (another tool on this machine) decides which hooks
+    git runs. Install as usual, and tell the user that the plugin's hooks run only if that
+    tool calls the repository's own hooks (some do, for example the `orchestration` plugin).
 - On a yes: `bash "${CLAUDE_PLUGIN_ROOT}/hooks/install-git-hooks.sh" .`
 
 Then check the protection of the default branch on GitHub:
@@ -135,6 +140,9 @@ CLAUDE.md is usually tracked: say so, and add the line only if the user agrees.
 - `git check-ignore -v .claude/worktrees/x .claude/android-workflow.json` → both ignored.
 - `git symbolic-ref refs/remotes/origin/HEAD`, or `defaultBranch` → the default branch is known.
 - `install-git-hooks.sh . --check` → `current`, or the reason it is `blocked`.
+- `skills` set: each one is installed (`${CLAUDE_CONFIG_DIR:-~/.claude}/skills/<id>/SKILL.md`,
+  or the project's `.claude/skills/<id>/SKILL.md`). List the missing ones with
+  `android skills add <id>`; install nothing yourself.
 - `./gradlew <compileTask> <gradleArgs> --console=plain -q`, exactly as the Stop hook
   runs it: no flag that isn't in `gradleArgs` (even if the project's CLAUDE.md says to
   add it), no extra environment variables. If it fails, the setup is not done: report
