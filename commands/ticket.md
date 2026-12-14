@@ -1,6 +1,6 @@
 ---
-description: Work a task from plan to pull request (Jira key, GitHub issue or free text)
-argument-hint: ABC-123 | #45 | free text
+description: Work a task from plan to pull request (GitHub issue or free text)
+argument-hint: #45 | issue URL | free text
 ---
 
 # Work a ticket
@@ -16,8 +16,9 @@ do not stop to ask unless a step cannot be done.
 
 Read `.claude/android-workflow.json` first. Its keys are described in the table of
 `/android-workflow:setup` (step 2); this command uses `compileTask`, `testTasks`,
-`checkTasks`, `gradleArgs`, `runTarget` and `jira`. An old file with `testTask` (a single string) still
-works: use it as a one-item `testTasks`, and suggest re-running setup.
+`checkTasks`, `gradleArgs` and `runTarget`. An old file with `testTask` (a single string) still
+works: use it as a one-item `testTasks`, and suggest re-running setup. A `jira` key left in an
+old file is ignored: the plugin no longer uses Jira (suggest re-running setup to remove it).
 
 In a worktree the file is usually not there (it is local, not tracked): read it from the
 main checkout, `$(git rev-parse --git-common-dir)/../.claude/android-workflow.json`.
@@ -30,32 +31,28 @@ there without `-w`.
 Check the plugin's git hooks: `bash "${CLAUDE_PLUGIN_ROOT}/hooks/install-git-hooks.sh" .
 --check`. `outdated` → say so and offer to update them (the same command without
 `--check`), and update only on a yes. `missing` → suggest `/android-workflow:setup`, and
-go on. `blocked` → go on: the project manages its own hooks. `jira` absent → the project has
-no Jira: never ask for a key. The project's CLAUDE.md wins over this command wherever
+go on. `blocked` → go on: the project manages its own hooks. The project's CLAUDE.md wins over this command wherever
 they disagree (extra checks, naming, architecture rules).
 
 ---
 
 ### 1. Get the request
 
-`$ARGUMENTS` is one of three things:
+`$ARGUMENTS` is one of two things. The ticket is a GitHub issue:
 
-| Argument | Source | Jira |
-|---|---|---|
-| A Jira key or URL (`ABC-1584`, `<baseUrl>/browse/ABC-1584`) | the Jira ticket | yes |
-| A GitHub issue (`#123`, `123`, or its URL) | `gh issue view 123` | no, unless the issue body carries a `Jira:` line |
-| Free text | the text itself | no |
+| Argument | Source |
+|---|---|
+| A GitHub issue (`#123`, `123`, or its URL) | `gh issue view 123` |
+| Free text | the text itself |
 
 - No argument → ask what to work on. Don't guess.
-- Jira: normalise a URL to its key. If an Atlassian connector is authenticated, read the
-  ticket (title, description, acceptance criteria); otherwise ask the user to paste what
-  matters. Never invent the ticket's content.
+- A Jira key or URL on its own (`ABC-1584`, `https://….atlassian.net/browse/ABC-1584`): the
+  plugin no longer works with Jira. Say so, and ask for the GitHub issue number or the text
+  of the request. Don't read Jira and never invent the ticket's content.
 - Free text too thin to plan from → ask, don't fill the gaps yourself.
 - A bug: before planning, find where it happens in the code and say whether it can be
   reproduced from what is given (variant, device, steps, expected result). If it can't,
   ask for what is missing.
-
-From here on, **with Jira** means a Jira key is known; **without Jira** means it isn't.
 
 ### 2. Write the plan
 
@@ -66,17 +63,15 @@ Draft the plan: goal, files to touch, what is out of scope, how it will be verif
 
 Only after approval.
 
-- **Jira key or free text**: `gh issue create` with the plan as body. With Jira, add
-  `Jira: [ABC-xxx](<baseUrl>/browse/ABC-xxx)`.
+- **Free text**: `gh issue create` with the plan as body.
 - **Existing GitHub issue**: `gh issue comment NN` with the plan. Don't rewrite the body.
 
 Note the issue number `NN`.
 
 ### 4. Set up the branch
 
-- With Jira: `ABC-xxx-issue-NN`.
-- Without Jira: `feat/<short-slug>-issue-NN`, or `fix/<short-slug>-issue-NN` for a bug.
-  The slug is 2-4 lowercase English words joined by `-`.
+`feat/<short-slug>-issue-NN`, or `fix/<short-slug>-issue-NN` for a bug. The slug is 2-4
+lowercase English words joined by `-`.
 
 Check whether the session runs in a worktree: `git rev-parse --git-dir` differs from
 `git rev-parse --git-common-dir`.
@@ -164,11 +159,9 @@ Then ask once: **"Commit, push e PR?"** (in the user's language).
 
 On yes:
 
-- Commit subject: `ABC-xxx feat: <summary>` with Jira, `feat: <summary>` without
-  (`fix:` for a bug).
+- Commit subject: `feat: <summary>` (`fix:` for a bug).
 - `git push -u origin <branch>`.
 - `gh pr create`: body carries `Closes #NN`, the step 6 output and the journey result.
-  With Jira, the title starts with the key and the body carries the Jira link.
 - Wait for the project's CI on the pull request: `gh pr checks <number> --watch`, at most
   20 minutes. Report the result per check. No checks → say the project has no CI on pull
   requests. A failing check → show it and stop: don't push fixes after the PR without
@@ -176,10 +169,9 @@ On yes:
 
 ### 10. Stop
 
-Give the PR URL and stop. Merge, the Jira transition and the cleanup are the user's.
-Remind them:
+Give the PR URL and stop. Merge and the cleanup are the user's. Remind them:
 
-- With Jira: merging does **not** move the ticket.
+- Merging closes the issue (`Closes #NN`).
 - After the merge, from the main checkout: remove the worktree ("remove" when leaving the
   session, or `git worktree remove .claude/worktrees/<name>`), then delete the branch:
   `git branch -D <branch>` and `git push origin --delete <branch>`. "remove" deletes the

@@ -3,13 +3,17 @@
 #
 #   install-git-hooks.sh <dir>           install or update them
 #   install-git-hooks.sh <dir> --check   only report: missing | current <v> | outdated <v> | blocked <why>
-#                                        (<v> is the version written in the installed copy)
+#                                        (<v> is the version written in the installed copy),
+#                                        plus a note in brackets when a global hooksPath is set
 #
 # The hooks go in the repository's common git dir, so every worktree shares them, and
 # they are never committed. They are copies, not links to the plugin: the installed
 # plugin lives in a folder named after its version, which changes on every update.
-# It never overwrites a hook it did not install, and it steps aside when
-# core.hooksPath is set (husky, lefthook...).
+# It never overwrites a hook it did not install, and it steps aside when the repository
+# sets core.hooksPath (husky, lefthook...). A core.hooksPath set outside the repository
+# (global or system, for example by a tool that then calls the repository's own hooks)
+# does not stop it: it installs and adds a note, since whether these hooks run depends
+# on what that path does.
 set -u
 
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -25,9 +29,14 @@ fi
 hooks="$common/hooks"
 marker='# android-workflow-hook'
 
-if path=$(git -C "$dir" config --get core.hooksPath); then
+if path=$(git -C "$dir" config --local --get core.hooksPath 2>/dev/null) ||
+   path=$(git -C "$dir" config --worktree --get core.hooksPath 2>/dev/null); then
   echo "blocked core.hooksPath is set ($path): the project manages its hooks with another tool"
   exit 3
+fi
+note=
+if path=$(git -C "$dir" config --get core.hooksPath 2>/dev/null); then
+  note=" (core.hooksPath $path is set outside this repository: these hooks run only if what it points to calls the repository's own hooks)"
 fi
 
 # The content decides, not the version: a plugin update that doesn't touch the hooks
@@ -54,7 +63,7 @@ fi
 [ "$state" = outdated ] && state="outdated $installed"
 
 if [ "$mode" = --check ]; then
-  if [ "$state" = current ]; then echo "current ${installed:-$version}"; else echo "$state"; fi
+  if [ "$state" = current ]; then echo "current ${installed:-$version}$note"; else echo "$state$note"; fi
   exit 0
 fi
 
@@ -64,4 +73,4 @@ for name in pre-commit pre-push; do
   sed "s/@VERSION@/$version/" "$here/git/$name" > "$hooks/$name"
   chmod +x "$hooks/$name"
 done
-echo "installed $version in $hooks"
+echo "installed $version in $hooks$note"

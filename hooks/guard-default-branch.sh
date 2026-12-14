@@ -1,6 +1,7 @@
 #!/bin/bash
 # PreToolUse (Bash): blocks `git commit` and `git push` on the default branch,
-# and pushes that target it. Exit 2 = blocked, stderr is the reason Claude sees.
+# and pushes that target it. A push that only deletes other branches is allowed
+# from the default branch. Exit 2 = blocked, stderr is the reason Claude sees.
 set -uo pipefail
 . "$(dirname "$0")/lib.sh"
 
@@ -54,6 +55,38 @@ if printf '%s' "$cmd" | grep -Eq "${git_re}(commit|push)([[:space:]][^;&|]*)?[[:
   echo "Blocked: --no-verify skips the git hooks. If it is really needed, ask the user to run the command." >&2
   exit 2
 fi
+
+# only_deletes_other_branches: true when the command is one push that only deletes
+# branches (`--delete`/`-d`, or `:<branch>` refspecs), none of them a protected one.
+# Cleaning up a merged branch from the default branch touches nothing there.
+only_deletes_other_branches() {
+  local n seg tok remote="" flag=no refs=0 colons=0 deleted="" b p
+  local -a toks
+  n=$(printf '%s' "$cmd" | grep -Eo "${git_re}(commit|push)([[:space:]]|$)" | wc -l)
+  [ "$n" -eq 1 ] || return 1
+  seg=$(printf '%s' "$cmd" | grep -Eo "${git_re}push([[:space:]][^;&|]*)?" | head -1)
+  seg=${seg#*push}
+  read -r -a toks <<< "$seg"
+  for tok in ${toks[@]+"${toks[@]}"}; do
+    case "$tok" in
+      --delete | -d) flag=yes ;;
+      -*) ;;
+      *)
+        if [ -z "$remote" ]; then remote=$tok; continue; fi
+        refs=$((refs + 1))
+        case "$tok" in :*) colons=$((colons + 1)); tok=${tok#:} ;; esac
+        deleted="$deleted ${tok#refs/heads/}"
+        ;;
+    esac
+  done
+  [ "$refs" -gt 0 ] || return 1
+  [ "$flag" = yes ] || [ "$colons" -eq "$refs" ] || return 1
+  for b in $deleted; do
+    for p in $protected; do [ "$b" = "$p" ] && return 1; done
+  done
+  return 0
+}
+only_deletes_other_branches && exit 0
 
 for branch in $protected; do
   if [ "$current" = "$branch" ]; then
